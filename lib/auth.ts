@@ -70,43 +70,40 @@ export async function getSession(): Promise<Session | null> {
   const token = cookies().get(COOKIE_NAME)?.value;
   if (!token) return null;
 
-  const supabase = createServiceClient();
-  const { data: account } = await supabase
+  // One round trip. This used to be two queries, or three for a guardian —
+  // account, then their guardianships, then the names behind them — all on
+  // the critical path of every render. PostgREST will walk both hops itself,
+  // hinted past the two foreign keys guardianships has into members.
+  const { data: row } = await createServiceClient()
     .from("members")
-    .select("*")
+    .select("*, wards:guardianships!guardian_id(ward:members!member_id(*))")
     .eq("token", token)
     .maybeSingle();
-  if (!account) return null;
 
-  const { data: links } = await supabase
-    .from("guardianships")
-    .select("member_id")
-    .eq("guardian_id", account.id);
+  if (!row) return null;
 
-  const managedIds = ((links ?? []) as Array<{ member_id: string }>).map(
-    (l) => l.member_id
-  );
+  const { wards, ...account } = row as Member & {
+    wards?: Array<{ ward: Member | null }>;
+  };
 
-  let manages: Array<{ id: string; name: string }> = [];
-  if (managedIds.length > 0) {
-    const { data: kids } = await supabase
-      .from("members")
-      .select("id, name")
-      .in("id", managedIds)
-      .order("name");
-    manages = (kids ?? []) as Array<{ id: string; name: string }>;
-  }
+  const wardRows = (wards ?? [])
+    .map((w) => w.ward)
+    .filter((w): w is Member => w !== null)
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  // id and name only, deliberately. The Session object is handed to
+  // MemberSwitcher, a client component, so everything on it is serialized
+  // into the page — and a ward's row carries their login token.
+  const manages = wardRows.map((w) => ({ id: w.id, name: w.name }));
 
   const actingId = cookies().get(ACTING_COOKIE)?.value;
   let viewer = account as Member;
 
-  if (actingId && actingId !== account.id && manages.some((m) => m.id === actingId)) {
-    const { data: acted } = await supabase
-      .from("members")
-      .select("*")
-      .eq("id", actingId)
-      .maybeSingle();
-    if (acted) viewer = acted as Member;
+  // Still validated against the table, not the cookie: a hand-edited
+  // gfp_acting only matches if that member really is one of your wards.
+  if (actingId && actingId !== account.id) {
+    const acted = wardRows.find((w) => w.id === actingId);
+    if (acted) viewer = acted;
   }
 
   return { account: account as Member, viewer, manages };

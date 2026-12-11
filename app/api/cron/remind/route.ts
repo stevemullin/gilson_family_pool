@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase";
 import { getCurrentSeasonWeek } from "@/lib/season";
 import { fetchAll, loadSeasonData } from "@/lib/season-data";
-import { computeStandings } from "@/lib/scoring";
+import { computeStandings, scoresFromPicks } from "@/lib/scoring";
 import { sendReminder, logEmail } from "@/lib/email";
 import type { Game, Member, Pick } from "@/lib/types";
 
@@ -97,10 +97,11 @@ export async function GET(req: Request) {
   ]);
 
   // Who's in contention, and who's still playing.
+  // The cron holds every pick already, so it scores them directly rather than
+  // reading the view. scoresFromPicks is the same rule the view implements.
   const standings = computeStandings(
     seasonData.members,
-    seasonData.games,
-    seasonData.picks
+    scoresFromPicks(seasonData.games, allPicks)
   );
   const placeById = new Map(standings.map((r, i) => [r.memberId, i + 1]));
 
@@ -111,7 +112,7 @@ export async function GET(req: Request) {
     seasonData.games.filter((g) => recentWeeks.has(g.week)).map((g) => g.id)
   );
   const activeIds = new Set(
-    seasonData.picks
+    allPicks
       .filter((p) => recentGameIds.has(p.game_id))
       .map((p) => p.member_id)
   );

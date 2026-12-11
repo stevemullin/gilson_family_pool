@@ -1,5 +1,10 @@
 import { computeStandings } from "./scoring";
-import { loadSeasonData, maxWeekOf, type SeasonData } from "./season-data";
+import {
+  assertWeekLoaded,
+  loadSeasonData,
+  maxWeekOf,
+  type SeasonData,
+} from "./season-data";
 
 export interface NavData {
   week: number;
@@ -30,9 +35,10 @@ function ordinal(n: number): string {
  * used to live in the picks header.
  */
 export function navDataFrom(data: SeasonData, memberId: string, week: number): NavData {
+  assertWeekLoaded(data, week, "navDataFrom");
   const weekGameIds = new Set(data.games.filter((g) => g.week === week).map((g) => g.id));
 
-  const rows = computeStandings(data.members, data.games, data.picks);
+  const rows = computeStandings(data.members, data.scores);
   const me = rows.find((r) => r.memberId === memberId);
 
   return {
@@ -47,5 +53,5 @@ export function navDataFrom(data: SeasonData, memberId: string, week: number): N
 
 /** Convenience for callers that don't already hold the season data. */
 export async function getNavData(memberId: string, season: number, week: number, seasonType = 2): Promise<NavData> {
-  return navDataFrom(await loadSeasonData(), memberId, week);
+  return navDataFrom(await loadSeasonData(week), memberId, week);
 }

@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import { loadSeasonData, currentWeekOf } from "@/lib/season-data";
+import { loadSeasonData } from "@/lib/season-data";
 import { gridViewFrom, type GridCell } from "@/lib/picks";
 import { navDataFrom } from "@/lib/nav";
 import TabBar from "@/components/TabBar";
@@ -29,11 +29,14 @@ export default async function WeekGridPage({
 }: {
   params: { n: string };
 }) {
-  const [session, data] = await Promise.all([getSession(), loadSeasonData()]);
+  const [session, data] = await Promise.all([
+    getSession(),
+    loadSeasonData(Number(params.n) || undefined),
+  ]);
   if (!session) redirect("/login");
   const member = session.viewer;
 
-  const week = Number(params.n) || currentWeekOf(data);
+  const week = data.week;
   const { games, rows } = gridViewFrom(data, week, member.id);
   const nav = navDataFrom(data, member.id, week);
 

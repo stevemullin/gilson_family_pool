@@ -1,10 +1,9 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import { loadSeasonData, currentWeekOf, weekNeedsRefresh } from "@/lib/season-data";
+import { loadSeasonData, scoreOf, weekNeedsRefresh } from "@/lib/season-data";
 import { weekViewFrom } from "@/lib/picks";
 import { navDataFrom } from "@/lib/nav";
 import { syncIfStale } from "@/lib/espn";
-import { pointsFor } from "@/lib/scoring";
 import PicksClient from "@/components/PicksClient";
 import MemberSwitcher from "@/components/MemberSwitcher";
 import TabBar from "@/components/TabBar";
@@ -16,14 +15,21 @@ export default async function PicksPage({
 }: {
   searchParams: { week?: string };
 }) {
-  // One round trip: the session lookup and the whole season, in parallel.
-  const [session, initial] = await Promise.all([getSession(), loadSeasonData()]);
+  // One round trip: the session lookup, the games, the season totals and this
+  // week's picks all go out together. Naming the week in the URL is what makes
+  // that possible — without it the current week has to be derived from the
+  // games before the picks can be asked for.
+  const requested = Number(searchParams.week) || undefined;
+  const [session, initial] = await Promise.all([
+    getSession(),
+    loadSeasonData(requested),
+  ]);
   if (!session) redirect("/login");
   // Everything below is from the acted-as member's point of view.
   const member = session.viewer;
 
   let data = initial;
-  const week = Number(searchParams.week) || currentWeekOf(data);
+  const week = data.week;
 
   // Only go to ESPN when something in this week could actually have changed —
   // a game live now or about to start. Most page loads happen between games
@@ -31,7 +37,7 @@ export default async function PicksPage({
   if (weekNeedsRefresh(data, week)) {
     try {
       if (await syncIfStale(data.season, week, data.seasonType)) {
-        data = await loadSeasonData();
+        data = await loadSeasonData(week);
       }
     } catch (err) {
       console.error("[sync] failed, serving cached games", err);
@@ -40,7 +46,7 @@ export default async function PicksPage({
 
   const view = weekViewFrom(data, week, member.id);
   const nav = navDataFrom(data, member.id, week);
-  const seasonRecord = pointsFor(member.id, data.games, data.picks);
+  const seasonRecord = scoreOf(data, member.id);
 
   return (
     <>

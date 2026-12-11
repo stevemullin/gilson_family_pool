@@ -40,6 +40,34 @@ export function pointsFor(
 }
 
 /**
+ * Season records for everyone, computed in JavaScript from a full pick list.
+ *
+ * This is the reference implementation of the scoring rule. The
+ * member_season_scores view does the same sum in SQL and is what the pages
+ * actually read; lib/scoring is where the rule is defined, and the test
+ * compares the two row for row. The nightly reminder cron, which already
+ * holds every pick for other reasons, uses this directly.
+ */
+export function scoresFromPicks(
+  games: Game[],
+  picks: ScorablePick[]
+): Map<string, { correct: number; played: number }> {
+  const byId = new Map(games.map((g) => [g.id, g]));
+  const out = new Map<string, { correct: number; played: number }>();
+
+  for (const pick of picks) {
+    const game = byId.get(pick.game_id);
+    if (!game?.is_final) continue;
+    const row = out.get(pick.member_id) ?? { correct: 0, played: 0 };
+    row.played += 1;
+    if (isCorrect(game, pick.picked_abbr)) row.correct += 1;
+    out.set(pick.member_id, row);
+  }
+
+  return out;
+}
+
+/**
  * Season standings, sorted best-first.
  *
  * Ties share a rank and are rendered "T2" / "T4" by the UI. This is intentional
@@ -47,12 +75,11 @@ export function pointsFor(
  */
 export function computeStandings(
   members: Array<{ id: string; name: string; bought_in?: boolean }>,
-  games: Game[],
-  picks: ScorablePick[]
+  scores: Map<string, { correct: number; played: number }>
 ): StandingRow[] {
   const rows = members
     .map((m) => {
-      const { correct, played } = pointsFor(m.id, games, picks);
+      const { correct, played } = scores.get(m.id) ?? { correct: 0, played: 0 };
       return {
         memberId: m.id,
         name: m.name,

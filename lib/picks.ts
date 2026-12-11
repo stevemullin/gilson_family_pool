@@ -1,5 +1,10 @@
 import { createServiceClient } from "./supabase";
-import { loadSeasonData, type SeasonData } from "./season-data";
+import {
+  assertWeekLoaded,
+  loadSeasonData,
+  scoreOf,
+  type SeasonData,
+} from "./season-data";
 import type { Game, Pick, PoolPick } from "./types";
 
 /**
@@ -37,6 +42,7 @@ export function weekViewFrom(
   viewerId: string,
   now = new Date()
 ): WeekView {
+  assertWeekLoaded(data, week, "weekViewFrom");
   const gameList = data.games.filter((g) => g.week === week);
   const memberList = data.members;
   const gameIds = new Set(gameList.map((g) => g.id));
@@ -88,7 +94,7 @@ export async function getWeekView(
   viewerId: string,
   seasonType = 2
 ): Promise<WeekView> {
-  const data = await loadSeasonData();
+  const data = await loadSeasonData(week);
   return weekViewFrom(data, week, viewerId);
 }
 
@@ -173,6 +179,7 @@ export function gridViewFrom(
   viewerId: string,
   now = new Date()
 ): { games: Game[]; rows: GridRow[] } {
+  assertWeekLoaded(data, week, "gridViewFrom");
   const games = data.games.filter((g) => g.week === week);
   const gameById = new Map(data.games.map((g) => [g.id, g]));
 
@@ -180,15 +187,16 @@ export function gridViewFrom(
     const mine = data.picks.filter((p) => p.member_id === m.id);
     const isViewer = m.id === viewerId;
 
+    // `mine` is this week only, so the week total is counted here and the
+    // season total comes from the view — the whole point of not loading
+    // every pick ever made on each render.
     let weekPoints = 0;
-    let seasonPoints = 0;
     for (const pick of mine) {
       const game = gameById.get(pick.game_id);
       if (!game?.is_final || game.winner_abbr === null) continue;
-      if (game.winner_abbr !== pick.picked_abbr) continue;
-      seasonPoints += 1;
-      if (game.week === week) weekPoints += 1;
+      if (game.winner_abbr === pick.picked_abbr) weekPoints += 1;
     }
+    const seasonPoints = scoreOf(data, m.id).correct;
 
     let missing = 0;
     const cells: GridCell[] = games.map((game) => {
@@ -246,6 +254,6 @@ export async function getGridView(
   viewerId: string,
   seasonType = 2
 ): Promise<{ games: Game[]; rows: GridRow[] }> {
-  const data = await loadSeasonData();
+  const data = await loadSeasonData(week);
   return gridViewFrom(data, week, viewerId);
 }

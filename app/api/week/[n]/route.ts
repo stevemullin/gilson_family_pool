@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { loadSeasonData, currentWeekOf, weekNeedsRefresh } from "@/lib/season-data";
+import { loadSeasonData, weekNeedsRefresh } from "@/lib/season-data";
 import { weekViewFrom } from "@/lib/picks";
 import { syncIfStale } from "@/lib/espn";
 
@@ -10,17 +10,20 @@ export async function GET(
   _req: Request,
   { params }: { params: { n: string } }
 ) {
-  const [session, initial] = await Promise.all([getSession(), loadSeasonData()]);
+  const [session, initial] = await Promise.all([
+    getSession(),
+    loadSeasonData(Number(params.n) || undefined),
+  ]);
   if (!session) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const member = session.viewer;
 
   let data = initial;
-  const week = Number(params.n) || currentWeekOf(data);
+  const week = data.week;
 
   if (weekNeedsRefresh(data, week)) {
     try {
       if (await syncIfStale(data.season, week, data.seasonType)) {
-        data = await loadSeasonData();
+        data = await loadSeasonData(week);
       }
     } catch (err) {
       console.error("[sync] failed, serving cached games", err);

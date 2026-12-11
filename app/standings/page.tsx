@@ -14,9 +14,9 @@ export default async function StandingsPage() {
   if (!session) redirect("/login");
   const member = session.viewer;
 
-  const week = currentWeekOf(data);
+  const week = data.week;
   const gameList = data.games;
-  const rows = computeStandings(data.members, gameList, data.picks);
+  const rows = computeStandings(data.members, data.scores);
   const nav = navDataFrom(data, member.id, week);
 
   const lastComplete = gameList
