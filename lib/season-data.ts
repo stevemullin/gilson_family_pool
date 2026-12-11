@@ -344,15 +344,35 @@ export function maxWeekOf(data: SeasonData, atLeast = 1): number {
 }
 
 /**
+ * How long a game that kicked off but never went final stays worth asking
+ * ESPN about. Generous on purpose: the point is that somebody opening the app
+ * days later still repairs it. A game abandoned outright stops being chased
+ * after a week rather than forever.
+ */
+const UNFINISHED_LIMIT_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
  * Whether anything in this week could have changed at ESPN since we last
- * looked: a game live now, or about to start. If not, there's no reason to
- * spend a round trip and an ESPN call on the request path.
+ * looked. If not, there's no reason to spend a round trip and an ESPN call on
+ * the request path.
+ *
+ * This used to stop caring 4.5 hours after kickoff, on the theory that the
+ * game must be over by then. It is — but "over" and "recorded as over" are
+ * different things, and nobody in a family pool is opening the app between
+ * 11:30pm and 12:50am to be the one who triggers the write. Sunday and Monday
+ * night finals sat stale until the next morning's cron, because the only
+ * window that could have fixed them closed while everyone was asleep.
+ *
+ * A game past kickoff and still not final now keeps qualifying, so the first
+ * person to look in the morning repairs it and the daily cron becomes the
+ * backstop instead of the only hope. The cost is bounded whatever happens:
+ * syncIfStale permits one ESPN call per 55 seconds across the whole pool.
  */
 export function weekNeedsRefresh(data: SeasonData, week: number, now = Date.now()): boolean {
   const soon = 15 * 60 * 1000;
   return data.games.some((g) => {
     if (g.week !== week || g.is_final) return false;
     const dt = now - new Date(g.kickoff_at).getTime();
-    return dt > -soon && dt < GAME_WINDOW_MS;
+    return dt > -soon && dt < UNFINISHED_LIMIT_MS;
   });
 }

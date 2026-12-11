@@ -1,4 +1,5 @@
 import { createServiceClient } from "./supabase";
+import { logSync, countStaleGames, type SyncTrigger } from "./sync-log";
 import type { GameState } from "./types";
 
 const ESPN_BASE =
@@ -96,20 +97,55 @@ export async function fetchWeek(season: number, week: number, seasonType = 2) {
  * Sync one week into the database. Upserts on `espn_event_id`, so flex-scheduling
  * changes correct `kickoff_at` in place rather than duplicating rows.
  */
-export async function syncWeek(season: number, week: number, seasonType = 2) {
-  const rows = await fetchWeek(season, week, seasonType);
-  if (rows.length === 0) return 0;
+export async function syncWeek(
+  season: number,
+  week: number,
+  seasonType = 2,
+  trigger: SyncTrigger = "page"
+) {
+  const base = { trigger, season, seasonType, week };
+  let rows;
+  try {
+    rows = await fetchWeek(season, week, seasonType);
+  } catch (err) {
+    await logSync({ ...base, ok: false, detail: `ESPN fetch failed: ${err}` });
+    throw err;
+  }
+
+  if (rows.length === 0) {
+    await logSync({
+      ...base,
+      gamesSynced: 0,
+      staleGames: await countStaleGames(),
+      ok: true,
+      detail: "ESPN returned no games for this week",
+    });
+    return 0;
+  }
 
   const supabase = createServiceClient();
   const { error } = await supabase
     .from("games")
     .upsert(rows, { onConflict: "espn_event_id" });
-  if (error) throw new Error(`games upsert failed: ${error.message}`);
+  if (error) {
+    await logSync({ ...base, ok: false, detail: `upsert failed: ${error.message}` });
+    throw new Error(`games upsert failed: ${error.message}`);
+  }
 
   await supabase
     .from("sync_state")
     .update({ last_score_sync_at: new Date().toISOString() })
     .eq("id", 1);
+
+  // Counted after the upsert, so a non-zero value means this sync ran and the
+  // game still is not final — either ESPN has not called it, or this sync was
+  // pointed at the wrong week.
+  await logSync({
+    ...base,
+    gamesSynced: rows.length,
+    staleGames: await countStaleGames(),
+    ok: true,
+  });
 
   return rows.length;
 }
@@ -118,7 +154,12 @@ export async function syncWeek(season: number, week: number, seasonType = 2) {
  * Sync only if the cached data is stale. Ten family members refreshing at once
  * produce one ESPN call per minute, not ten.
  */
-export async function syncIfStale(season: number, week: number, seasonType = 2) {
+export async function syncIfStale(
+  season: number,
+  week: number,
+  seasonType = 2,
+  trigger: SyncTrigger = "page"
+) {
   const supabase = createServiceClient();
   const { data } = await supabase
     .from("sync_state")
@@ -131,6 +172,6 @@ export async function syncIfStale(season: number, week: number, seasonType = 2) 
     : 0;
   if (Date.now() - last < THROTTLE_SECONDS * 1000) return false;
 
-  await syncWeek(season, week, seasonType);
+  await syncWeek(season, week, seasonType, trigger);
   return true;
 }

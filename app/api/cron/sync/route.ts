@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { fetchCurrentSeasonWeek } from "@/lib/season";
 import { syncWeek } from "@/lib/espn";
+import { logSync, countStaleGames } from "@/lib/sync-log";
 
 export const dynamic = "force-dynamic";
 
@@ -17,16 +18,28 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   }
 
-  const current = await fetchCurrentSeasonWeek();
+  let current;
+  try {
+    current = await fetchCurrentSeasonWeek();
+  } catch (err) {
+    await logSync({ trigger: "cron", ok: false, detail: `could not read current week from ESPN: ${err}` });
+    throw err;
+  }
+
   const results: Record<string, number> = {};
 
-  for (const week of [current.week, current.week + 1]) {
+  // The week before is included deliberately. ESPN rolls its idea of "current"
+  // forward once the week's last game is done, so a Monday night game can
+  // finish and the week turn over before this job next runs — leaving the
+  // game that just ended in a week the sync would otherwise never revisit.
+  for (const week of [current.week - 1, current.week, current.week + 1]) {
     if (week < 1 || week > 18) continue;
     try {
       results[`week${week}`] = await syncWeek(
         current.season,
         week,
-        current.seasonType
+        current.seasonType,
+        "cron"
       );
     } catch (err) {
       console.error(`[cron/sync] week ${week} failed`, err);
@@ -34,5 +47,16 @@ export async function GET(req: Request) {
     }
   }
 
-  return NextResponse.json({ ok: true, season: current.season, results });
+  const stale = await countStaleGames();
+  await logSync({
+    trigger: "cron",
+    season: current.season,
+    seasonType: current.seasonType,
+    week: current.week,
+    staleGames: stale,
+    ok: true,
+    detail: `swept weeks ${Object.keys(results).join(", ")}`,
+  });
+
+  return NextResponse.json({ ok: true, season: current.season, results, stale });
 }

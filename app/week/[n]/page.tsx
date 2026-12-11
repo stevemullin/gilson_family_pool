@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
-import { loadSeasonData } from "@/lib/season-data";
+import { loadSeasonData, weekNeedsRefresh } from "@/lib/season-data";
+import { syncIfStale } from "@/lib/espn";
 import { gridViewFrom, type GridCell } from "@/lib/picks";
 import { navDataFrom } from "@/lib/nav";
 import TabBar from "@/components/TabBar";
@@ -29,14 +30,29 @@ export default async function WeekGridPage({
 }: {
   params: { n: string };
 }) {
-  const [session, data] = await Promise.all([
+  const [session, initial] = await Promise.all([
     getSession(),
     loadSeasonData(Number(params.n) || undefined),
   ]);
   if (!session) redirect("/login");
   const member = session.viewer;
 
+  let data = initial;
   const week = data.week;
+
+  // The grid syncs for the same reason the picks page does. It was the one
+  // obvious morning destination that couldn't repair a stale score: opening
+  // "Everyone" after a Monday night game showed the old result and had no way
+  // to go and ask. Throttled to one ESPN call a minute across the whole pool.
+  if (weekNeedsRefresh(data, week)) {
+    try {
+      if (await syncIfStale(data.season, week, data.seasonType)) {
+        data = await loadSeasonData(week);
+      }
+    } catch (err) {
+      console.error("[sync] failed, serving cached games", err);
+    }
+  }
   const { games, rows } = gridViewFrom(data, week, member.id);
   const nav = navDataFrom(data, member.id, week);
 
