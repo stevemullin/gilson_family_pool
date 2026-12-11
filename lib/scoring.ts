@@ -1,4 +1,15 @@
-import type { Game, Pick, StandingRow } from "./types";
+import type { Game, StandingRow } from "./types";
+
+/**
+ * The only pick fields scoring reads. Both the full `Pick` row and the trimmed
+ * `SeasonPick` the pages load satisfy it, so neither caller has to carry
+ * columns nothing here looks at.
+ */
+export interface ScorablePick {
+  member_id: string;
+  game_id: string;
+  picked_abbr: string;
+}
 
 /**
  * A pick scores iff the game is final and the member picked the winner.
@@ -11,7 +22,7 @@ export function isCorrect(game: Game, pickedAbbr: string): boolean {
 export function pointsFor(
   memberId: string,
   games: Game[],
-  picks: Pick[]
+  picks: ScorablePick[]
 ): { correct: number; played: number } {
   const byId = new Map(games.map((g) => [g.id, g]));
   let correct = 0;
@@ -37,7 +48,7 @@ export function pointsFor(
 export function computeStandings(
   members: Array<{ id: string; name: string; bought_in?: boolean }>,
   games: Game[],
-  picks: Pick[]
+  picks: ScorablePick[]
 ): StandingRow[] {
   const rows = members
     .map((m) => {

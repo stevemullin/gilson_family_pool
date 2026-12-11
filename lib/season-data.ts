@@ -1,5 +1,5 @@
 import { createServiceClient } from "./supabase";
-import type { Game, Pick } from "./types";
+import type { Game } from "./types";
 
 export interface SeasonMember {
   id: string;
@@ -7,14 +7,31 @@ export interface SeasonMember {
   bought_in: boolean;
 }
 
+/**
+ * The pick columns every view actually reads.
+ *
+ * `picks` is the one table that grows all season, and it is read in full on
+ * every render, so its row width is on the critical path. `select *` was also
+ * shipping `overridden_at` and `updated_at`, which nothing renders.
+ */
+export interface SeasonPick {
+  id: string;
+  member_id: string;
+  game_id: string;
+  picked_abbr: string;
+  overridden_by: string | null;
+}
+
 /** Everything a page needs, fetched once. */
 export interface SeasonData {
   season: number;
   seasonType: number;
   games: Game[];
-  picks: Pick[];
+  picks: SeasonPick[];
   members: SeasonMember[];
 }
+
+const PAGE = 1000;
 
 /**
  * Read a whole table, in pages.
@@ -24,25 +41,101 @@ export interface SeasonData {
  * app quietly stopped seeing the newest ones — picks saved, then vanished on
  * reload, and scoring and backups were being computed from a truncated set.
  * Never select a growing table without paging it.
+ *
+ * The pages go out together rather than one after another. Serial paging cost
+ * a round trip per 1000 rows on the critical path of every render; once picks
+ * passed 3000 that was four of them, and most of why a tab click sat for two
+ * seconds. The first page asks for an exact count, so the rest can be
+ * requested at once instead of discovered one reply at a time.
+ *
+ * The table must have an `id` column and `columns` must include it: `id` is
+ * the paging tiebreaker and the key used to merge the parallel pages. The two
+ * tables without one, `guardianships` and anything else keyed by a composite,
+ * are read by lib/backup.ts's own loop instead.
+ *
+ * `pageSize` exists so the multi-page path can be exercised against a real
+ * PostgREST without seeding thousands of rows. Production never passes it.
  */
 export async function fetchAll<T>(
   table: string,
   columns = "*",
-  orderBy = "id"
+  orderBy = "id",
+  pageSize = PAGE
 ): Promise<T[]> {
   const supabase = createServiceClient();
-  const PAGE = 1000;
+
+  // `id` breaks ties so the ordering is total. Ordering by a non-unique column
+  // alone (games by kickoff_at, several games sharing a slot) leaves row order
+  // undefined between pages, which can duplicate one row and drop another.
+  const page = (from: number) =>
+    supabase
+      .from(table)
+      .select(columns)
+      .order(orderBy, { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, from + pageSize - 1);
+
+  const first = await supabase
+    .from(table)
+    .select(columns, { count: "exact" })
+    .order(orderBy, { ascending: true })
+    .order("id", { ascending: true })
+    .range(0, pageSize - 1);
+
+  if (first.error) throw new Error(`${table}: ${first.error.message}`);
+  const firstRows = (first.data ?? []) as T[];
+  const total = first.count ?? firstRows.length;
+  if (total <= firstRows.length) return firstRows;
+
+  const rest = await Promise.all(
+    Array.from({ length: Math.ceil(total / pageSize) - 1 }, (_, i) =>
+      page(pageSize * (i + 1))
+    )
+  );
+
+  const byId = new Map<string, T>();
+  for (const row of firstRows) byId.set((row as { id: string }).id, row);
+  for (const r of rest) {
+    if (r.error) throw new Error(`${table}: ${r.error.message}`);
+    for (const row of (r.data ?? []) as T[]) {
+      byId.set((row as { id: string }).id, row);
+    }
+  }
+
+  // A row inserted between the count and the parallel pages shifts the offsets
+  // under us, which can leave a gap. Rare, and it would show as somebody's
+  // pick missing — the exact failure that paging was added to stop — so prove
+  // the read is whole and fall back to a serial pass if it isn't.
+  if (byId.size < total) {
+    console.warn(
+      `[fetchAll] ${table}: got ${byId.size} of ${total} rows; re-reading serially`
+    );
+    return fetchAllSerially<T>(table, columns, orderBy, pageSize);
+  }
+
+  return [...byId.values()];
+}
+
+/** The slow, race-free path: each page asked for only once the last arrived. */
+async function fetchAllSerially<T>(
+  table: string,
+  columns: string,
+  orderBy: string,
+  pageSize = PAGE
+): Promise<T[]> {
+  const supabase = createServiceClient();
   const out: T[] = [];
-  for (let from = 0; ; from += PAGE) {
+  for (let from = 0; ; from += pageSize) {
     const { data, error } = await supabase
       .from(table)
       .select(columns)
       .order(orderBy, { ascending: true })
-      .range(from, from + PAGE - 1);
+      .order("id", { ascending: true })
+      .range(from, from + pageSize - 1);
     if (error) throw new Error(`${table}: ${error.message}`);
     const rows = (data ?? []) as T[];
     out.push(...rows);
-    if (rows.length < PAGE) return out;
+    if (rows.length < pageSize) return out;
   }
 }
 
@@ -61,7 +154,10 @@ export const GAME_WINDOW_MS = 4.5 * 60 * 60 * 1000;
 export async function loadSeasonData(): Promise<SeasonData> {
   const [games, picks, members] = await Promise.all([
     fetchAll<Game>("games", "*", "kickoff_at"),
-    fetchAll<Pick>("picks"),
+    fetchAll<SeasonPick>(
+      "picks",
+      "id, member_id, game_id, picked_abbr, overridden_by"
+    ),
     fetchAll<SeasonMember>("members", "id, name, bought_in", "name"),
   ]);
 

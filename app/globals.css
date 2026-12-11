@@ -77,6 +77,25 @@ body {
   .live-dot { animation: none; }
 }
 
+/*
+ * Loading skeleton. Every page is force-dynamic and reads the season on each
+ * render, so a tab tap has nothing to paint until the server replies. With no
+ * loading state that read like a dead tap — the bar highlighted and the screen
+ * sat there — so the skeleton exists to answer the tap immediately.
+ */
+@keyframes skeleton-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.skeleton {
+  background: var(--day-rule);
+  border-radius: 8px;
+  animation: skeleton-pulse 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
+}
+
 /* Every tappable control clears the 44px minimum from the design spec. */
 button, a[role="button"] {
   -webkit-tap-highlight-color: transparent;
