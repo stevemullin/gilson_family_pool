@@ -6,10 +6,15 @@ import { navDataFrom } from "@/lib/nav";
 import TabBar from "@/components/TabBar";
 import MemberSwitcher from "@/components/MemberSwitcher";
 import Money from "@/components/Money";
+import { guard } from "@/lib/error-log";
 
 export const dynamic = "force-dynamic";
 
 export default async function StandingsPage() {
+  return guard("/standings", renderStandingsPage);
+}
+
+async function renderStandingsPage() {
   const [session, data] = await Promise.all([getSession(), loadSeasonData()]);
   if (!session) redirect("/login");
   const member = session.viewer;

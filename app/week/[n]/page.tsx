@@ -8,6 +8,7 @@ import TabBar from "@/components/TabBar";
 import WeekHeader from "@/components/WeekHeader";
 import MemberSwitcher from "@/components/MemberSwitcher";
 import Money from "@/components/Money";
+import { guard } from "@/lib/error-log";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +26,11 @@ function trimName(name: string) {
   return first.length > 7 ? first.slice(0, 7) + "…" : first;
 }
 
-export default async function WeekGridPage({
+export default async function WeekGridPage(props: { params: { n: string } }) {
+  return guard("/week/[n]", () => renderWeekGridPage(props));
+}
+
+async function renderWeekGridPage({
   params,
 }: {
   params: { n: string };

@@ -7,10 +7,17 @@ import { syncIfStale } from "@/lib/espn";
 import PicksClient from "@/components/PicksClient";
 import MemberSwitcher from "@/components/MemberSwitcher";
 import TabBar from "@/components/TabBar";
+import { guard } from "@/lib/error-log";
 
 export const dynamic = "force-dynamic";
 
-export default async function PicksPage({
+export default async function PicksPage(props: {
+  searchParams: { week?: string };
+}) {
+  return guard("/", () => renderPicksPage(props));
+}
+
+async function renderPicksPage({
   searchParams,
 }: {
   searchParams: { week?: string };

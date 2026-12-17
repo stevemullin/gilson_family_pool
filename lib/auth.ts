@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { randomBytes } from "crypto";
 import { createServiceClient } from "./supabase";
+import { captureError } from "./error-log";
 import type { Member } from "./types";
 
 export const COOKIE_NAME = "gfp_token";
@@ -74,11 +75,21 @@ export async function getSession(): Promise<Session | null> {
   // account, then their guardianships, then the names behind them — all on
   // the critical path of every render. PostgREST will walk both hops itself,
   // hinted past the two foreign keys guardianships has into members.
-  const { data: row } = await createServiceClient()
+  const { data: row, error } = await createServiceClient()
     .from("members")
     .select("*, wards:guardianships!guardian_id(ward:members!member_id(*))")
     .eq("token", token)
     .maybeSingle();
+
+  // A failure here is indistinguishable from "no such token" — the session
+  // just evaporates and the player lands on the login page wondering what
+  // they did. Still return null, but leave a trace saying which it was.
+  if (error) {
+    await captureError("getSession", new Error(error.message), {
+      detail: `token lookup failed (${error.code ?? "no code"})`,
+    });
+    return null;
+  }
 
   if (!row) return null;
 
